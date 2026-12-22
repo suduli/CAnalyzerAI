@@ -1,32 +1,39 @@
 #!/usr/bin/env node
 
 /**
- * Quick OpenRouter API Test Script
- * Run this to test your API key and model access
+ * Quick OpenRouter API Test Script (Node.js 18 or newer)
+ *
+ * Usage:
+ *   OPENROUTER_API_KEY=... node test-openrouter.js
+ *
+ * The key is read only from the OPENROUTER_API_KEY environment variable and
+ * is never printed. The script exits with code 1 if the key is missing or
+ * any model check fails. For a browser check, use openrouter-diagnostic.html.
  */
 
-const testOpenRouterAPI = async () => {
-    console.log('🔍 OpenRouter API Quick Test\n');
-    
-    // Check if API key is provided
-    const apiKey = process.env.OPENROUTER_API_KEY || prompt('Enter your OpenRouter API key: ');
-    
+const MODELS = [
+    'google/gemini-2.0-flash-exp:free',
+    'google/gemini-2.5-flash:free',
+    'meta-llama/llama-3.1-8b-instruct:free'
+];
+
+async function testOpenRouterAPI({ apiKey = process.env.OPENROUTER_API_KEY, fetchImpl = globalThis.fetch, log = console.log } = {}) {
+    log('🔍 OpenRouter API Quick Test\n');
+
     if (!apiKey) {
-        console.error('❌ No API key provided');
-        return;
+        log('❌ OPENROUTER_API_KEY is not set. Set it in your environment and run again.');
+        return false;
+    }
+    if (typeof fetchImpl !== 'function') {
+        log('❌ This script needs Node.js 18 or newer (built-in fetch).');
+        return false;
     }
 
-    const models = [
-        'google/gemini-2.0-flash-exp:free',
-        'google/gemini-2.5-flash:free',
-        'meta-llama/llama-3.1-8b-instruct:free'
-    ];
-
-    for (const model of models) {
-        console.log(`\n🧪 Testing model: ${model}`);
-        
+    let allPassed = true;
+    for (const model of MODELS) {
+        log(`\n🧪 Testing model: ${model}`);
         try {
-            const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+            const response = await fetchImpl('https://openrouter.ai/api/v1/chat/completions', {
                 method: 'POST',
                 headers: {
                     'Authorization': `Bearer ${apiKey}`,
@@ -35,13 +42,8 @@ const testOpenRouterAPI = async () => {
                     'X-Title': 'API Test Script'
                 },
                 body: JSON.stringify({
-                    model: model,
-                    messages: [
-                        {
-                            role: 'user',
-                            content: 'Hello! Please respond with "API test successful"'
-                        }
-                    ],
+                    model,
+                    messages: [{ role: 'user', content: 'Hello! Please respond with "API test successful"' }],
                     temperature: 0.1,
                     max_tokens: 100
                 })
@@ -49,42 +51,33 @@ const testOpenRouterAPI = async () => {
 
             if (response.ok) {
                 const data = await response.json();
-                const content = data.choices[0]?.message?.content || 'No content';
-                console.log(`✅ Success: ${content}`);
+                const content = data.choices?.[0]?.message?.content || 'No content';
+                log(`✅ Success: ${content}`);
             } else {
-                const errorData = await response.json();
-                console.log(`❌ Failed (${response.status}): ${errorData.error?.message || 'Unknown error'}`);
+                allPassed = false;
+                let message = 'Unknown error';
+                try {
+                    const errorData = await response.json();
+                    message = errorData.error?.message || message;
+                } catch {
+                    // Body was not JSON; keep the generic message.
+                }
+                log(`❌ Failed (${response.status}): ${message}`);
             }
         } catch (error) {
-            console.log(`❌ Network error: ${error.message}`);
+            allPassed = false;
+            log(`❌ Network error: ${error.message}`);
         }
     }
-    
-    console.log('\n✨ Test completed!');
-};
 
-// Run the test
-if (typeof window === 'undefined') {
-    // Node.js environment
-    const fetch = require('node-fetch');
-    const readline = require('readline');
-    
-    const prompt = (question) => {
-        const rl = readline.createInterface({
-            input: process.stdin,
-            output: process.stdout
-        });
-        
-        return new Promise((resolve) => {
-            rl.question(question, (answer) => {
-                rl.close();
-                resolve(answer);
-            });
-        });
-    };
-    
-    testOpenRouterAPI();
-} else {
-    // Browser environment
-    window.testOpenRouterAPI = testOpenRouterAPI;
+    log('\n✨ Test completed!');
+    return allPassed;
+}
+
+module.exports = { testOpenRouterAPI, MODELS };
+
+if (require.main === module) {
+    testOpenRouterAPI().then((ok) => {
+        process.exitCode = ok ? 0 : 1;
+    });
 }
